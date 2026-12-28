@@ -10,6 +10,7 @@ import json
 import os
 import re
 import sqlite3
+import sys
 import threading
 import unicodedata
 import urllib.error
@@ -267,6 +268,7 @@ class AssistantService:
         self._conversation_state: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self._health_cache: dict[str, Any] | None = None
         self._health_lock = threading.Lock()
+        self._last_llm_error: str | None = None
         self._load_database()
         if not self.db_ready:
             self._load_snapshot_fallback()
@@ -411,7 +413,17 @@ class AssistantService:
                     "model_available": None,
                     "database_ready": bool(self.db_ready),
                 }
-            return dict(self._health_cache)
+            result = dict(self._health_cache)
+            # Só adiciona diagnóstico depois de uma tentativa real; nunca expõe
+            # URL, nome do modelo, cabeçalhos ou conteúdo da requisição.
+            if self._last_llm_error:
+                result["llm_error"] = self._last_llm_error
+            return result
+
+    def _record_llm_error(self, error: str) -> None:
+        """Keep a short, non-sensitive reason for the latest LLM failure."""
+        self._last_llm_error = error[:180]
+        print(f"PHA assistant LLM fallback: {self._last_llm_error}", file=sys.stderr)
 
     def _local_search(self, text: str) -> list[dict[str, Any]]:
         query = _normalize(text)
@@ -989,7 +1001,10 @@ class AssistantService:
                 rewritten = body.get("message", {}).get("content")
                 if isinstance(rewritten, str) and 0 < len(rewritten.strip()) <= 1000:
                     return rewritten.strip()
-            except (OSError, ValueError, urllib.error.URLError):
+            except urllib.error.HTTPError as exc:
+                self._record_llm_error(f"HTTP {exc.code} ao reescrever a pergunta")
+            except (OSError, ValueError, urllib.error.URLError) as exc:
+                self._record_llm_error(f"{type(exc).__name__} ao reescrever a pergunta")
                 pass
 
         # Safe local fallback keeps the feature useful when Ollama is offline.
@@ -1032,8 +1047,17 @@ class AssistantService:
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 body = json.loads(response.read().decode("utf-8"))
             content = body.get("message", {}).get("content")
-            return _clean_model_answer(content)
-        except (OSError, ValueError, urllib.error.URLError):
+            cleaned = _clean_model_answer(content)
+            if cleaned:
+                self._last_llm_error = None
+                return cleaned
+            self._record_llm_error("resposta vazia ou inválida do modelo")
+            return None
+        except urllib.error.HTTPError as exc:
+            self._record_llm_error(f"HTTP {exc.code} na chamada ao modelo")
+            return None
+        except (OSError, ValueError, urllib.error.URLError) as exc:
+            self._record_llm_error(f"{type(exc).__name__} na chamada ao modelo")
             return None
 
     def _sources(self, result: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1099,10 +1123,14 @@ class AssistantService:
         }
         # Only grounded project questions are passed to Ollama; ranking remains deterministic.
         model_intents = {"object_lookup", "temporary_scene_create", "project_knowledge", "scene_explanation", "current_position_unavailable", "astronomy_basics"}
+        llm_status = "not_requested"
         if result["intent"] in model_intents and (result.get("records") or result.get("documents")) and not _is_prompt_injection(clean):
+            _base, configured_model, _api_key = self._settings()
+            llm_status = "fallback_not_configured" if not configured_model else "fallback_error"
             phrased = self._ollama(clean, json.dumps(context_data, ensure_ascii=False), conversation_history)
             if phrased:
                 result["answer"] = phrased
+                llm_status = "used"
         return {
             "conversation_id": conversation_id,
             "message_id": str(uuid.uuid4()),
@@ -1113,4 +1141,5 @@ class AssistantService:
             "scene_actions": self._card_actions(result.get("cards", [])),
             "disclaimer": result.get("disclaimer"),
             "intent": result["intent"],
+            "llm_status": llm_status,
         }

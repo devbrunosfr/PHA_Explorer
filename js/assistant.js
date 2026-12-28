@@ -364,7 +364,13 @@ export function createAssistantUI({ onFocus, onCreate }) {
       }
       loadingMessage.remove();
       setBusy(true, 'MONTANDO RESPOSTA…');
-      request.renderItem = await addMessage('assistant', payload.answer, cards, typeof payload.disclaimer === 'string' ? payload.disclaimer : '', true);
+      const modelStatusNote = payload.llm_status === 'fallback_not_configured'
+        ? 'Modelo generativo não configurado; resposta produzida pela base local.'
+        : payload.llm_status === 'fallback_error'
+          ? 'O modelo generativo não respondeu; resposta produzida pela base local.'
+          : '';
+      const disclaimer = [typeof payload.disclaimer === 'string' ? payload.disclaimer : '', modelStatusNote].filter(Boolean).join(' ');
+      request.renderItem = await addMessage('assistant', payload.answer, cards, disclaimer, true);
       if (request.cancelled || activeRequest !== request || !request.renderItem) return;
       conversationId = payload.conversation_id || conversationId;
       history.push({ role: 'user', content: message }, { role: 'assistant', content: payload.answer });
