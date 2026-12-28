@@ -1,6 +1,6 @@
 """Vercel Function para o assistente PHA & Explorer.
 
-A chave da Ollama Cloud é lida somente do ambiente do servidor.
+A chave do Gemini é lida somente do ambiente do servidor.
 O frontend chama esta função pelo mesmo domínio em /api/assistant/chat.
 """
 from __future__ import annotations
@@ -34,10 +34,9 @@ def _service() -> AssistantService:
     global _SERVICE
     if _SERVICE is None:
         _SERVICE = AssistantService(root=PROJECT_ROOT, config={
-            "OLLAMA_BASE_URL": os.getenv("OLLAMA_BASE_URL", "https://ollama.com"),
-            "OLLAMA_MODEL": os.getenv("OLLAMA_MODEL", ""),
-            "OLLAMA_API_KEY": os.getenv("OLLAMA_API_KEY", ""),
-            "OLLAMA_TIMEOUT_SECONDS": float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "30")),
+            "GEMINI_API_KEY": os.getenv("GEMINI_API_KEY", ""),
+            "GEMINI_MODEL": os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+            "GEMINI_TIMEOUT_SECONDS": float(os.getenv("GEMINI_TIMEOUT_SECONDS", "30")),
         })
     return _SERVICE
 

@@ -253,9 +253,9 @@ def create_app(config: dict[str, Any] | None = None) -> Flask:
         TEST_TYPE=os.environ.get("TEST_TYPE", "production"),
         MAX_CONTENT_LENGTH=MAX_REQUEST_BYTES,
         TESTING=False,
-        OLLAMA_BASE_URL=os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434"),
-        OLLAMA_MODEL=os.environ.get("OLLAMA_MODEL", ""),
-        OLLAMA_TIMEOUT_SECONDS=_env_float("OLLAMA_TIMEOUT_SECONDS", 30.0),
+        GEMINI_API_KEY=os.environ.get("GEMINI_API_KEY", ""),
+        GEMINI_MODEL=os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+        GEMINI_TIMEOUT_SECONDS=_env_float("GEMINI_TIMEOUT_SECONDS", 30.0),
     )
     if config:
         app.config.update(config)

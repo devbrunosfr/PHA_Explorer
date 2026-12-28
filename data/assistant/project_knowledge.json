@@ -158,14 +158,14 @@
       "id": "ml_status",
       "topic": "classificação ML e score",
       "keywords": ["ml", "modelo", "machine learning", "ia", "classificador", "predicao", "previsao", "score", "acuracia", "offline", "champion"],
-      "content": "A API ML foi planejada para classificar um rótulo PHA oficial com oito elementos orbitais. O modelo sbdb-reconstructed-v1 foi treinado com rótulos oficiais da SBDB, é carregado por hash e /predict executa inferência real quando o artefato está íntegro. A saída ML, quando houver uma implantação externa válida, é uma classe experimental e não substitui o rótulo oficial. Score só pode ser exibido quando vier de predict_proba do modelo; não é probabilidade de impacto, dano ou colisão. O Ollama alimenta o chat local e não altera o classificador SBDB da API ML.",
+      "content": "A API ML foi planejada para classificar um rótulo PHA oficial com oito elementos orbitais. O modelo sbdb-reconstructed-v1 foi treinado com rótulos oficiais da SBDB, é carregado por hash e /predict executa inferência real quando o artefato está íntegro. A saída ML, quando houver uma implantação externa válida, é uma classe experimental e não substitui o rótulo oficial. Score só pode ser exibido quando vier de predict_proba do modelo; não é probabilidade de impacto, dano ou colisão. O Gemini alimenta o chat e não altera o classificador SBDB da API ML.",
       "sources": ["README.md", "docs/API_CONTRACT.md", "backend/registry.json"]
     },
     {
-      "id": "ollama_modes",
-      "topic": "Ollama e execução local",
-      "keywords": ["ollama", "chat", "assistente", "backend", "flask", "run offline", "servidor", "modelo local", "porta"],
-      "content": "O navegador envia perguntas ao backend Flask pela rota /api/assistant; o backend conversa com Ollama em http://127.0.0.1:11434 quando o modelo está configurado. O modo de servidor estático run-offline serve o build da cena, mas não inicia Flask e por isso não fornece o chat. Para chat local, é preciso iniciar o backend Flask e o frontend Vite; /api/assistant/health informa se o modelo configurado responde. Sem Ollama, o backend pode responder apenas pelos caminhos determinísticos locais.",
+      "id": "gemini_modes",
+      "topic": "Gemini e execução local",
+      "keywords": ["gemini", "chave api", "chat", "assistente", "backend", "flask", "run offline", "servidor", "porta"],
+      "content": "O navegador envia perguntas ao backend Flask pela rota /api/assistant; o backend chama a API do Google Gemini quando a chave GEMINI_API_KEY está configurada, o que exige internet. O modo de servidor estático run-offline serve o build da cena, mas não inicia Flask e por isso não fornece o chat. Para chat local, é preciso iniciar o backend Flask e o frontend Vite; /api/assistant/health informa se o modelo está configurado. Sem Gemini, o backend pode responder apenas pelos caminhos determinísticos locais.",
       "sources": ["QUICKSTART-OFFLINE.md", "README.md", "backend/app.py", "vite.config.js"]
     },
     {

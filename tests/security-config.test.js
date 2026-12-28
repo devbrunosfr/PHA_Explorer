@@ -65,7 +65,7 @@ test('caminhos de páginas raw aceitam arquivos internos e rejeitam traversal e 
 test('validação e runners não usam asserts ou interpolam ProjectRoot em comando shell', () => {
   const validator = readFileSync(join(projectRoot, 'scripts/validate_delivery.py'), 'utf8');
   const batch = readFileSync(join(projectRoot, 'run-offline.bat'), 'utf8');
-  const powershell = readFileSync(join(projectRoot, 'run-ollama-windows.ps1'), 'utf8');
+  const powershell = readFileSync(join(projectRoot, 'run-gemini-windows.ps1'), 'utf8');
   assert.doesNotMatch(validator, /^\s*assert\s+/m);
   assert.match(validator, /confined_page_path\(root \/ 'data\/raw', page\)/);
   assert.match(batch, /\^\[0-9\]\+\$/);

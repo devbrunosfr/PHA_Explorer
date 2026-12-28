@@ -33,7 +33,13 @@ def test_sqlite_catalog_loads_all_records_aliases_and_project_documents():
     }
 
 
-def test_basic_sun_and_earth_questions_use_project_knowledge_without_ollama():
+@pytest.fixture(autouse=True)
+def _no_real_key(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+
+
+def test_basic_sun_and_earth_questions_use_project_knowledge_without_gemini():
     assistant = service()
     sun = assistant.chat("O que é o Sol?")
     assert sun["intent"] == "project_knowledge"
@@ -44,8 +50,8 @@ def test_basic_sun_and_earth_questions_use_project_knowledge_without_ollama():
     assert earth["intent"] == "project_knowledge"
 
 
-def test_general_astronomy_mass_facts_work_without_ollama_and_resolve_pronouns():
-    assistant = service(OLLAMA_MODEL="")
+def test_general_astronomy_mass_facts_work_without_gemini_and_resolve_pronouns():
+    assistant = service(GEMINI_API_KEY="")
     sun = assistant.chat("Qual é a massa do Sol?")
     assert sun["intent"] == "astronomy_general"
     assert "1,989 × 10³⁰ kg" in sun["answer"]
@@ -66,7 +72,7 @@ def test_general_astronomy_mass_facts_work_without_ollama_and_resolve_pronouns()
 
 
 def test_standalone_moid_question_is_not_contaminated_by_diameter_history():
-    assistant = service(OLLAMA_MODEL="")
+    assistant = service(GEMINI_API_KEY="")
     previous = assistant.chat("Quais são os asteroides com maiores diâmetros?", "moid-after-diameter")
     history = [
         {"role": "user", "content": "Quais são os asteroides com maiores diâmetros?"},
@@ -79,13 +85,13 @@ def test_standalone_moid_question_is_not_contaminated_by_diameter_history():
 
 
 def test_diameter_word_alone_does_not_trigger_top_five_ranking():
-    result = service(OLLAMA_MODEL="").chat("Diâmetro")
+    result = service(GEMINI_API_KEY="").chat("Diâmetro")
     assert result["intent"] != "diameter_ranking"
     assert result["cards"] == []
 
 
 def test_largest_moid_ranking_does_not_use_diameter_values():
-    result = service(OLLAMA_MODEL="").chat("5 asteroides com maiores MOID")
+    result = service(GEMINI_API_KEY="").chat("5 asteroides com maiores MOID")
     assert result["intent"] == "moid_ranking"
     assert len(result["cards"]) == 5
     assert "MOID" in result["answer"]
@@ -93,7 +99,7 @@ def test_largest_moid_ranking_does_not_use_diameter_values():
 
 
 def test_generic_ranking_supports_largest_and_smallest_orbital_periods():
-    assistant = service(OLLAMA_MODEL="")
+    assistant = service(GEMINI_API_KEY="")
     largest = assistant.chat("5 asteroides com maiores períodos")
     smallest = assistant.chat("5 asteroides com menores períodos")
     assert largest["intent"] == "field_ranking"
@@ -106,7 +112,7 @@ def test_generic_ranking_supports_largest_and_smallest_orbital_periods():
 
 
 def test_generic_ranking_supports_plural_semimajor_axis_and_rejects_non_astronomy_risk():
-    assistant = service(OLLAMA_MODEL="")
+    assistant = service(GEMINI_API_KEY="")
     axis = assistant.chat("5 asteroides com maiores semieixos maiores")
     engineering = assistant.chat("O que significa risco em engenharia?")
     assert axis["intent"] == "field_ranking"
@@ -117,7 +123,7 @@ def test_generic_ranking_supports_plural_semimajor_axis_and_rejects_non_astronom
 
 
 def test_generic_ranking_accepts_natural_orbital_synonyms_and_formats_values():
-    assistant = service(OLLAMA_MODEL="")
+    assistant = service(GEMINI_API_KEY="")
     duration = assistant.chat("3 asteroides com maior tempo de revolução")
     default_diameter = assistant.chat("Quais são os maiores asteroides?")
     assert duration["intent"] == "field_ranking"
@@ -129,7 +135,7 @@ def test_generic_ranking_accepts_natural_orbital_synonyms_and_formats_values():
 
 
 def test_classification_followup_does_not_become_moid_ranking():
-    assistant = service(OLLAMA_MODEL="")
+    assistant = service(GEMINI_API_KEY="")
     first = assistant.chat("5 asteroides com maiores períodos", "classification-followup")
     result = assistant.chat(
         "Mas quais categorias eles são classificados?",
@@ -148,13 +154,13 @@ def test_classification_followup_does_not_become_moid_ranking():
 
 @pytest.mark.parametrize("word", ["risco", "impacto", "classificador", "classificação", "categoria", "diâmetro"])
 def test_ambiguous_domain_word_alone_requests_clarification(word):
-    result = service(OLLAMA_MODEL="").chat(word)
+    result = service(GEMINI_API_KEY="").chat(word)
     assert result["intent"] == "clarification_needed"
     assert result["cards"] == []
 
 
 def test_explain_earth_does_not_trigger_current_distance_after_diameter_ranking():
-    assistant = service(OLLAMA_MODEL="")
+    assistant = service(GEMINI_API_KEY="")
     first = assistant.chat("Quais são os asteroides com maiores diâmetros?", "earth-after-ranking")
     result = assistant.chat(
         "Agora explique a Terra.",
@@ -180,7 +186,7 @@ def test_explain_earth_does_not_trigger_current_distance_after_diameter_ranking(
     "Visualize o conceito de MOID.",
 ])
 def test_ambiguous_trigger_words_do_not_activate_catalog_scene_or_distance_flows(question):
-    result = service(OLLAMA_MODEL="").chat(question)
+    result = service(GEMINI_API_KEY="").chat(question)
     assert result["intent"] not in {"diameter_ranking", "current_position_unavailable", "risk_ranking", "moid_ranking", "scene_list"}
     assert result["cards"] == []
 
@@ -330,7 +336,7 @@ def test_unknown_asteroid_is_not_fabricated_and_nonproject_question_is_out_of_sc
     assert service().chat("Quem ganhou o campeonato?")["intent"] == "out_of_scope"
 
 
-def test_ollama_receives_complete_record_relevant_documents_and_authoritative_base(monkeypatch):
+def test_gemini_receives_complete_record_relevant_documents_and_authoritative_base(monkeypatch):
     captured = {}
 
     class FakeResponse:
@@ -341,20 +347,22 @@ def test_ollama_receives_complete_record_relevant_documents_and_authoritative_ba
             return False
 
         def read(self):
-            return json.dumps({"message": {"content": "Icarus tem parâmetros orbitais no registro NASA/JPL."}}).encode()
+            return json.dumps({"candidates": [{"content": {"parts": [{"text": "Icarus tem parâmetros orbitais no registro NASA/JPL."}]}}]}).encode()
 
     def fake_urlopen(request, timeout):
         assert isinstance(request, Request)
         captured["timeout"] = timeout
+        captured["url"] = request.full_url
+        captured["key"] = request.get_header("X-goog-api-key")
         captured["body"] = json.loads(request.data.decode())
         return FakeResponse()
 
     monkeypatch.setattr("backend.assistant_service.urllib.request.urlopen", fake_urlopen)
-    result = service(OLLAMA_MODEL="llama3.2", OLLAMA_TIMEOUT_SECONDS=12).chat("Qual é o diâmetro de Icarus?")
+    result = service(GEMINI_API_KEY="test-key", GEMINI_TIMEOUT_SECONDS=12).chat("Qual é o diâmetro de Icarus?")
     assert result["answer"] == "Icarus tem parâmetros orbitais no registro NASA/JPL."
     assert captured["timeout"] == 12
-    prompt = captured["body"]["messages"][1]["content"]
-    policy = captured["body"]["messages"][0]["content"]
+    prompt = captured["body"]["contents"][-1]["parts"][0]["text"]
+    policy = captured["body"]["systemInstruction"]["parts"][0]["text"]
     assert "resposta_base" in prompt
     assert "1566 Icarus (1949 MA)" in prompt
     assert '"full_name": "1566 Icarus (1949 MA)"' in prompt
@@ -362,11 +370,12 @@ def test_ollama_receives_complete_record_relevant_documents_and_authoritative_ba
     assert "perguntas_leigas_prioritarias" in prompt
     assert "conhecimento astronômico geral confiável" in policy + prompt
     assert "Nunca invente nem altere campos" in prompt
-    assert captured["body"]["options"]["temperature"] == 0.1
-    assert captured["body"]["options"]["num_ctx"] >= 8192
+    assert captured["url"].endswith("/models/gemini-3.5-flash-lite:generateContent")
+    assert captured["key"] == "test-key"
+    assert "test-key" not in captured["url"]
 
 
-def test_two_turn_history_rewrites_reference_and_reaches_ollama(monkeypatch):
+def test_two_turn_history_rewrites_reference_and_reaches_gemini(monkeypatch):
     assistant = service()
     searched = []
     captured = {}
@@ -380,7 +389,7 @@ def test_two_turn_history_rewrites_reference_and_reaches_ollama(monkeypatch):
     monkeypatch.setattr(assistant, "_rewrite_query", lambda message, history: "Quais são os dados de 1566 Icarus?")
     monkeypatch.setattr(
         assistant,
-        "_ollama",
+        "_gemini",
         lambda message, context, history=None: captured.update(message=message, history=history, context=context) or "A massa do Sol é aproximadamente 1,989 × 10^30 kg.",
     )
     history = [
@@ -396,32 +405,32 @@ def test_two_turn_history_rewrites_reference_and_reaches_ollama(monkeypatch):
     assert "massa do Sol" in result["answer"]
 
 
-def test_ranking_and_out_of_scope_questions_do_not_call_ollama(monkeypatch):
+def test_ranking_and_out_of_scope_questions_do_not_call_gemini(monkeypatch):
     calls = []
     monkeypatch.setattr("backend.assistant_service.urllib.request.urlopen", lambda *args, **kwargs: calls.append(args))
-    assistant = service(OLLAMA_MODEL="llama3.2")
+    assistant = service(GEMINI_API_KEY="test-key")
     assert assistant.chat("Quais são os asteroides mais perigosos?")["intent"] == "risk_ranking"
     assert assistant.chat("Quem ganhou o campeonato?")["intent"] == "out_of_scope"
     assert calls == []
 
 
-def test_health_is_cached_sanitized_and_never_probes_ollama(monkeypatch):
+def test_health_is_cached_sanitized_and_never_probes_gemini(monkeypatch):
     calls = []
 
     def forbidden_probe(*args, **kwargs):
         calls.append((args, kwargs))
-        raise AssertionError("public health must not probe Ollama")
+        raise AssertionError("public health must not probe Gemini")
 
     monkeypatch.setattr("backend.assistant_service.urllib.request.urlopen", forbidden_probe)
     assistant = service(
-        OLLAMA_MODEL="private-model-name",
-        OLLAMA_BASE_URL="http://user:secret@internal.example:11434",
+        GEMINI_MODEL="private-model-name",
+        GEMINI_API_KEY="secret",
     )
     health = assistant.health()
     assert health == {
         "status": "fallback",
-        "ollama_configured": True,
-        "ollama_reachable": None,
+        "llm_configured": True,
+        "llm_reachable": None,
         "model_available": None,
         "database_ready": True,
     }
@@ -430,7 +439,6 @@ def test_health_is_cached_sanitized_and_never_probes_ollama(monkeypatch):
     assert calls == []
     serialized = json.dumps(assistant.health())
     assert "private-model-name" not in serialized
-    assert "internal.example" not in serialized
     assert "secret" not in serialized
     assert "database_records" not in assistant.health()
 
@@ -445,7 +453,7 @@ def test_snapshot_fallback_still_supports_scene_if_database_is_absent(tmp_path):
 
 
 def test_flask_http_routes_expose_database_health_and_project_answers():
-    app = create_app({"TESTING": True, "RATE_LIMIT_REQUESTS": 100, "OLLAMA_MODEL": ""})
+    app = create_app({"TESTING": True, "RATE_LIMIT_REQUESTS": 100, "GEMINI_API_KEY": ""})
     client = app.test_client()
     health = client.get("/api/assistant/health").get_json()
     assert health["database_ready"] is True
@@ -468,34 +476,34 @@ def test_flask_http_routes_expose_database_health_and_project_answers():
     "quer dizer maiores asteroides em massa?",
 ])
 def test_meaning_question_about_largest_asteroids_is_not_a_ranking(question):
-    result = service(OLLAMA_MODEL="").chat(question)
+    result = service(GEMINI_API_KEY="").chat(question)
     assert result["intent"] == "term_clarification"
     assert result["cards"] == []
     assert "massa" in result["answer"] and "diâmetro" in result["answer"]
 
 
 def test_mass_ranking_request_explains_missing_mass_data():
-    result = service(OLLAMA_MODEL="").chat("Quais os 5 asteroides com maior massa?")
+    result = service(GEMINI_API_KEY="").chat("Quais os 5 asteroides com maior massa?")
     assert result["intent"] == "term_clarification"
     assert result["cards"] == []
     assert "não traz" in result["answer"]
 
 
 def test_plain_largest_asteroids_still_ranks_by_diameter():
-    result = service(OLLAMA_MODEL="").chat("Quais são os maiores asteroides?")
+    result = service(GEMINI_API_KEY="").chat("Quais são os maiores asteroides?")
     assert result["intent"] == "diameter_ranking"
     assert len(result["cards"]) == 5
 
 
 def test_missing_numeric_designation_is_reported_not_guessed():
-    result = service(OLLAMA_MODEL="").chat("O que consta sobre o asteroide 433?")
+    result = service(GEMINI_API_KEY="").chat("O que consta sobre o asteroide 433?")
     assert result["intent"] == "not_found"
     assert result["cards"] == []
     assert "433" in result["answer"] and "PHA" in result["answer"]
 
 
 def test_risk_ranking_request_returns_ranked_cards_with_moid_caveat():
-    result = service(OLLAMA_MODEL="").chat("Faça um ranking de risco.")
+    result = service(GEMINI_API_KEY="").chat("Faça um ranking de risco.")
     assert result["intent"] == "risk_ranking"
     assert len(result["cards"]) == 5
     assert "probabilidade de colisão" in result["answer"]
@@ -503,7 +511,7 @@ def test_risk_ranking_request_returns_ranked_cards_with_moid_caveat():
 
 
 def test_bare_h_ranking_and_ordering_without_direction():
-    assistant = service(OLLAMA_MODEL="")
+    assistant = service(GEMINI_API_KEY="")
     h = assistant.chat("Quais têm o maior H?")
     assert h["intent"] == "field_ranking" and len(h["cards"]) == 5
     assert "Magnitude absoluta H" in h["answer"]
@@ -513,7 +521,7 @@ def test_bare_h_ranking_and_ordering_without_direction():
 
 
 def test_aphelion_ranking_is_computed_from_a_and_e():
-    assistant = service(OLLAMA_MODEL="")
+    assistant = service(GEMINI_API_KEY="")
     result = assistant.chat("Quais têm maior distância no afélio?")
     assert result["intent"] == "field_ranking" and len(result["cards"]) == 5
     top = max(assistant.objects, key=lambda o: o["orbit"]["a"] * (1 + o["orbit"]["e"]))
@@ -522,7 +530,7 @@ def test_aphelion_ranking_is_computed_from_a_and_e():
 
 
 def test_order_by_moid_ascending_and_descending():
-    assistant = service(OLLAMA_MODEL="")
+    assistant = service(GEMINI_API_KEY="")
     asc = assistant.chat("Ordene por MOID crescente.")
     desc = assistant.chat("Ordene por MOID decrescente.")
     assert asc["intent"] == desc["intent"] == "moid_ranking"

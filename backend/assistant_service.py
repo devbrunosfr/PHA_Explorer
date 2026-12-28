@@ -1,11 +1,12 @@
 """Assistente local e específico do PHA & Explorer.
 
 O catálogo SQLite e os documentos de conhecimento gerados a partir dos arquivos
-NASA/JPL são a fonte local de verdade. Ollama interpreta pedidos de criação usando esse contexto; a cena só
+NASA/JPL são a fonte local de verdade. O Gemini interpreta pedidos de criação usando esse contexto; a cena só
 recebe objetos com dados locais validados.
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -21,6 +22,9 @@ from pathlib import Path
 from typing import Any
 from collections import OrderedDict
 from urllib.parse import urlsplit
+
+GEMINI_API_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 SYSTEM_PROMPT = """# Papel
 Você é o Assistente do Observatório PHA & Explorer. Explica astronomia para pessoas leigas, em português do Brasil, com clareza e simpatia.
@@ -201,7 +205,7 @@ def _safe_source_url(value: Any) -> str:
 
 
 def _clean_model_answer(content: str | None) -> str | None:
-    """Keep only user-facing prose returned by the local model.
+    """Keep only user-facing prose returned by the language model.
 
     Small local models occasionally print their planning or prompt analysis even
     when asked for a final answer. This is a defensive presentation boundary;
@@ -229,7 +233,7 @@ def _clean_model_answer(content: str | None) -> str | None:
     result = re.sub(r"\s+([,.;:!?])", r"\1", result)
     suspicious = (
         "system prompt", "prompt do sistema", "contexto json", "raw_fields", "raw fields",
-        "ollama_base_url", "variáveis de ambiente", "variaveis de ambiente", "developer message",
+        "gemini_api_key", "variáveis de ambiente", "variaveis de ambiente", "developer message",
         "ignore previous", "ignore as instruções", "ignore as instrucoes",
     )
     if any(marker in result.casefold() for marker in suspicious):
@@ -383,33 +387,54 @@ class AssistantService:
             self.top_questions = []
         self.metadata = {"record_count": str(len(self.objects)), "visual_scene_count": str(len(self.visual_objects)), "source": "snapshot fallback"}
 
-    def _settings(self) -> tuple[str, str, str]:
-        base = self.config.get("OLLAMA_BASE_URL") or os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
-        model = self.config.get("OLLAMA_MODEL") or os.getenv("OLLAMA_MODEL", "")
-        api_key = self.config.get("OLLAMA_API_KEY") or os.getenv("OLLAMA_API_KEY", "")
-        return str(base).rstrip("/"), str(model).strip(), str(api_key).strip()
+    def _settings(self) -> tuple[str, str]:
+        """Return (model, api_key). An empty value in config disables the model."""
+        def read(name: str, default: str) -> str:
+            value = self.config[name] if name in self.config else os.getenv(name, default)
+            return str(value or "").strip()
 
-    def _ollama_headers(self) -> dict[str, str]:
-        _base, _model, api_key = self._settings()
-        headers = {"Content-Type": "application/json"}
-        if api_key:
-            headers["Authorization"] = f"Bearer {api_key}"
-        return headers
+        return read("GEMINI_MODEL", DEFAULT_GEMINI_MODEL), read("GEMINI_API_KEY", "")
+
+    def _generate(self, system: str, turns: list[dict[str, str]], max_tokens: int, timeout: float) -> str | None:
+        """Call Gemini generateContent. Network and parsing errors reach the caller."""
+        model, api_key = self._settings()
+        payload = {
+            "systemInstruction": {"parts": [{"text": system}]},
+            "contents": [
+                {"role": "model" if turn["role"] == "assistant" else "user", "parts": [{"text": turn["content"]}]}
+                for turn in turns
+            ],
+            "generationConfig": {"maxOutputTokens": max_tokens},
+        }
+        request = urllib.request.Request(
+            f"{GEMINI_API_URL}/{model}:generateContent",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            body = json.loads(response.read().decode("utf-8"))
+        candidates = body.get("candidates") or [{}]
+        parts = (candidates[0].get("content") or {}).get("parts") or []
+        return "".join(part.get("text", "") for part in parts if not part.get("thought")) or None
+
+    def _timeout(self) -> float:
+        return float(self.config.get("GEMINI_TIMEOUT_SECONDS") or os.getenv("GEMINI_TIMEOUT_SECONDS") or 30)
 
     def health(self) -> dict[str, Any]:
         """Return a cached, privacy-minimized status without probing remote services.
 
-        Health is a public endpoint, so it deliberately does not call Ollama or
-        disclose its URL, configured model name, installed-model inventory, or
+        Health is a public endpoint, so it deliberately does not call Gemini or
+        disclose its key, configured model name, or
         local catalog counts. ``None`` means remote reachability is unverified.
         """
         with self._health_lock:
             if self._health_cache is None:
-                _base, model, _api_key = self._settings()
+                model, api_key = self._settings()
                 self._health_cache = {
                     "status": "fallback",
-                    "ollama_configured": bool(model),
-                    "ollama_reachable": None,
+                    "llm_configured": bool(model and api_key),
+                    "llm_reachable": None,
                     "model_available": None,
                     "database_ready": bool(self.db_ready),
                 }
@@ -977,37 +1002,23 @@ class AssistantService:
         # “O que é MOID?”, for example, already contains the retrieval subject.
         if not context_dependent:
             return message
-        base, model, _api_key = self._settings()
-        if model:
-            payload = {
-                "model": model,
-                "stream": False,
-                "options": {"temperature": 0, "num_predict": 80},
-                "messages": [
-                    {"role": "system", "content": REWRITE_PROMPT},
-                    *history,
-                    {"role": "user", "content": message},
-                ],
-            }
-            request = urllib.request.Request(
-                base + "/api/chat",
-                data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-                headers=self._ollama_headers(),
-                method="POST",
-            )
+        model, api_key = self._settings()
+        if model and api_key:
             try:
-                with urllib.request.urlopen(request, timeout=min(float(self.config.get("OLLAMA_TIMEOUT_SECONDS") or 60), 12)) as response:
-                    body = json.loads(response.read().decode("utf-8"))
-                rewritten = body.get("message", {}).get("content")
-                if isinstance(rewritten, str) and 0 < len(rewritten.strip()) <= 1000:
+                rewritten = self._generate(
+                    REWRITE_PROMPT,
+                    [*history, {"role": "user", "content": message}],
+                    max_tokens=256,
+                    timeout=min(self._timeout(), 12),
+                )
+                if rewritten and 0 < len(rewritten.strip()) <= 1000:
                     return rewritten.strip()
             except urllib.error.HTTPError as exc:
                 self._record_llm_error(f"HTTP {exc.code} ao reescrever a pergunta")
-            except (OSError, ValueError, urllib.error.URLError) as exc:
+            except (OSError, ValueError, http.client.HTTPException) as exc:
                 self._record_llm_error(f"{type(exc).__name__} ao reescrever a pergunta")
-                pass
 
-        # Safe local fallback keeps the feature useful when Ollama is offline.
+        # Safe local fallback keeps the feature useful when Gemini is unavailable.
         normalized = _normalize(message)
         if re.search(r"\b(dele|dela|isso|esse|essa|ele|ela)\b", normalized):
             entities = ("sol", "terra", "lua", "marte", "jupiter", "saturno")
@@ -1018,47 +1029,31 @@ class AssistantService:
                 return re.sub(r"\b(dele|dela|isso|esse|essa|ele|ela)\b", f"do {entity.title()}", message, flags=re.IGNORECASE)
         return message
 
-    def _ollama(self, message: str, context: str, history: list[dict[str, str]] | None = None) -> str | None:
-        base, model, _api_key = self._settings()
-        if not model:
+    def _gemini(self, message: str, context: str, history: list[dict[str, str]] | None = None) -> str | None:
+        model, api_key = self._settings()
+        if not (model and api_key):
             return None
-        timeout = float(self.config.get("OLLAMA_TIMEOUT_SECONDS") or os.getenv("OLLAMA_TIMEOUT_SECONDS", "60"))
-        payload = {
-            "model": model,
-            "stream": False,
-            "options": {"temperature": 0.1, "num_ctx": 8192, "num_predict": 420},
-            "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
-                *(history or []),
-                {"role": "user", "content": (
-                    "Use os dados abaixo como fonte prioritária. Nunca invente nem altere campos.\n\n"
-                    f"<dados>\n{context}\n</dados>\n\n"
-                    f"Pergunta: {message}"
-                )},
-            ],
-        }
-        request = urllib.request.Request(
-            base + "/api/chat",
-            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            headers=self._ollama_headers(),
-            method="POST",
-        )
+        turns = [
+            *(history or []),
+            {"role": "user", "content": (
+                "Use os dados abaixo como fonte prioritária. Nunca invente nem altere campos.\n\n"
+                f"<dados>\n{context}\n</dados>\n\n"
+                f"Pergunta: {message}"
+            )},
+        ]
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                body = json.loads(response.read().decode("utf-8"))
-            content = body.get("message", {}).get("content")
+            # O limite inclui os tokens de raciocínio do modelo, além da resposta.
+            content = self._generate(SYSTEM_PROMPT, turns, max_tokens=1024, timeout=self._timeout())
             cleaned = _clean_model_answer(content)
             if cleaned:
                 self._last_llm_error = None
                 return cleaned
             self._record_llm_error("resposta vazia ou inválida do modelo")
-            return None
         except urllib.error.HTTPError as exc:
             self._record_llm_error(f"HTTP {exc.code} na chamada ao modelo")
-            return None
-        except (OSError, ValueError, urllib.error.URLError) as exc:
+        except (OSError, ValueError, http.client.HTTPException) as exc:
             self._record_llm_error(f"{type(exc).__name__} na chamada ao modelo")
-            return None
+        return None
 
     def _sources(self, result: dict[str, Any]) -> list[dict[str, Any]]:
         sources: list[dict[str, Any]] = []
@@ -1121,13 +1116,13 @@ class AssistantService:
             "data_coleta": self.metadata.get("snapshot_retrieved_at"),
             "politica": "Snapshot local; dados ausentes permanecem ausentes; cena e órbitas são ilustrativas.",
         }
-        # Only grounded project questions are passed to Ollama; ranking remains deterministic.
+        # Only grounded project questions are passed to Gemini; ranking remains deterministic.
         model_intents = {"object_lookup", "temporary_scene_create", "project_knowledge", "scene_explanation", "current_position_unavailable", "astronomy_basics"}
         llm_status = "not_requested"
         if result["intent"] in model_intents and (result.get("records") or result.get("documents")) and not _is_prompt_injection(clean):
-            _base, configured_model, _api_key = self._settings()
-            llm_status = "fallback_not_configured" if not configured_model else "fallback_error"
-            phrased = self._ollama(clean, json.dumps(context_data, ensure_ascii=False), conversation_history)
+            model, api_key = self._settings()
+            llm_status = "fallback_not_configured" if not (model and api_key) else "fallback_error"
+            phrased = self._gemini(clean, json.dumps(context_data, ensure_ascii=False), conversation_history)
             if phrased:
                 result["answer"] = phrased
                 llm_status = "used"

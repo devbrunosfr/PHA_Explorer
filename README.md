@@ -70,3 +70,15 @@ A CLI PSI requer CSVs com cabeçalho exatamente na ordem das oito features, esti
 ## Escopo educacional e não-finalidade
 
 A classificação de rótulo PHA não é avaliação de risco de colisão, probabilidade de impacto, dano, consulta astronômica oficial ou substituto de fontes/catálogos oficiais. `score` é apenas uma probabilidade retornada de verdade por `predict_proba` para a classe prevista; é `null` se o modelo não retornar uma probabilidade mapeável. O campo `warning` é informativo e não altera o score.
+
+## Assistente com Gemini
+
+O chat usa o modelo `gemini-3.5-flash-lite` pela API do Google Gemini. A chave é lida apenas pelo backend.
+
+1. Crie uma chave em https://aistudio.google.com/apikey.
+2. Copie `.env.example` para `.env` na raiz e preencha `GEMINI_API_KEY`. Não envie o `.env` ao Git.
+3. No Windows, execute `rodar-pha-explorer-gemini.bat`.
+
+Fora do script do Windows e do notebook, defina `GEMINI_API_KEY` como variável de ambiente antes de iniciar o Flask. Na Vercel, cadastre-a em Settings > Environment Variables e faça um novo deploy.
+
+O chat generativo precisa de internet e envia ao Google a pergunta, o histórico recente e os trechos do catálogo usados na resposta. Sem chave ou em caso de erro, vale o fallback local.
